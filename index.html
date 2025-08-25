@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a"/>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <title>💰 미니 가계부</title>
+  <style>
+    :root {
+      --bg:#0f172a; --panel:#111827; --muted:#94a3b8; --text:#e5e7eb;
+      --border:#1f2937; --accent:#22c55e; --danger:#ef4444;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+    .wrap{max-width:720px;margin:0 auto;min-height:100svh;display:flex;flex-direction:column}
+    header{padding:16px 16px 8px}
+    h1{font-size:20px;margin:0}
+    .panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:12px;margin:12px 16px}
+    .row{display:grid;grid-template-columns:1fr;gap:10px}
+    @media (min-width:520px){ .row{grid-template-columns:140px 1fr 1fr 120px auto auto} }
+    input,select,button{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--border);background:#0b1220;color:var(--text);font-size:16px}
+    input[type="number"]{appearance:textfield}
+    button{cursor:pointer}
+    .btn-primary{background:#14532d;border-color:#14532d}
+    .btn-primary:active{transform:scale(0.99)}
+    .btn-danger{background:#3f0f12;border-color:#3f0f12}
+    .btn-danger:active{transform:scale(0.99)}
+    .summary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 16px 8px}
+    .card{background:#0b1220;border:1px solid var(--border);border-radius:12px;padding:12px;text-align:center}
+    .card small{color:var(--muted);display:block;margin-bottom:6px}
+    .inc{color:#86efac}.exp{color:#fca5a5}.bal{color:#fde68a}
+    table{width:100%;border-collapse:collapse}
+    th,td{padding:12px 10px;border-bottom:1px solid var(--border);font-size:15px}
+    th{text-align:left;color:var(--muted)}
+    td.amount{text-align:right;font-variant-numeric:tabular-nums}
+    .tag{font-size:12px;padding:3px 8px;border-radius:999px;background:#0b1220;border:1px solid var(--border)}
+    .tag.inc{border-color:#14532d}.tag.exp{border-color:#3f0f12}
+    .empty{color:var(--muted);text-align:center;padding:18px}
+    .sticky-actions{position:sticky;bottom:0;backdrop-filter:blur(8px);background:rgba(15,23,42,.7);padding:10px 16px;display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid var(--border)}
+    footer{color:var(--muted);font-size:12px;text-align:center;padding:16px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header><h1>💰 미니 가계부</h1></header>
+    <div class="panel">
+      <div class="row">
+        <input type="date" id="date" />
+        <input type="text" id="title" placeholder="항목 (예: 점심, 월급)" autocomplete="on" />
+        <input type="number" id="amount" placeholder="금액" inputmode="numeric" pattern="[0-9]*" />
+        <select id="type">
+          <option value="income">수입</option>
+          <option value="expense" selected>지출</option>
+        </select>
+        <button class="btn-primary" id="addBtn">추가</button>
+        <button class="btn-danger" id="clearAll">전체 삭제</button>
+      </div>
+    </div>
+
+    <div class="summary">
+      <div class="card"><small>총 수입</small><div id="sumIncome" class="inc">0원</div></div>
+      <div class="card"><small>총 지출</small><div id="sumExpense" class="exp">0원</div></div>
+      <div class="card"><small>잔액</small><div id="balance" class="bal">0원</div></div>
+    </div>
+
+    <div class="panel" style="margin-top:8px;flex:1;display:flex;flex-direction:column">
+      <div style="overflow-x:auto;flex:1">
+        <table>
+          <thead>
+            <tr>
+              <th>날짜</th>
+              <th>항목</th>
+              <th>구분</th>
+              <th style="text-align:right">금액</th>
+              <th>삭제</th>
+            </tr>
+          </thead>
+          <tbody id="tbody">
+            <tr><td colspan="5" class="empty">내역이 없습니다. 위에서 항목을 추가하세요.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="sticky-actions">
+        <button class="btn-primary" id="exportBtn">내보내기(JSON)</button>
+        <label for="importFile" class="btn-primary" style="display:inline-flex;align-items:center;justify-content:center;cursor:pointer">불러오기(JSON)</label>
+        <input type="file" id="importFile" accept="application/json" style="display:none" />
+      </div>
+    </div>
+
+    <footer>홈 화면에 추가하면 앱처럼 사용할 수 있어요. 오프라인 지원 ✔</footer>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'mini-ledger-pwa';
+    let state = { items: [] };
+    const $ = (s)=>document.querySelector(s);
+
+    function won(n){ return Number(n).toLocaleString('ko-KR')+'원'; }
+    function today(){ const d=new Date(); const mm=String(d.getMonth()+1).padStart(2,'0'); const dd=String(d.getDate()).padStart(2,'0'); return `${d.getFullYear()}-${mm}-${dd}`; }
+
+    function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+    function load(){ const raw=localStorage.getItem(STORAGE_KEY); if(raw){ try{ state=JSON.parse(raw)||{items:[]}; }catch{} } render(); }
+
+    function addItem(){
+      const date=$('#date').value || today();
+      const title=($('#title').value||'').trim();
+      const amount=Number($('#amount').value);
+      const type=$('#type').value;
+      if(!title||!amount){ alert('항목과 금액을 입력하세요'); return; }
+      state.items.push({ id: Date.now(), date, title, amount, type });
+      save(); render();
+      $('#title').value=''; $('#amount').value=''; $('#date').value=today();
+    }
+
+    function arm(btn, label, armedLabel, run){
+      if(btn.dataset.armed==='1'){ btn.dataset.armed='0'; btn.textContent=label; run(); }
+      else { btn.dataset.armed='1'; btn.textContent=armedLabel; setTimeout(()=>{ btn.dataset.armed='0'; btn.textContent=label; }, 2000); }
+    }
+
+    function removeItem(id,btn){ arm(btn,'삭제','정말?',()=>{ state.items = state.items.filter(x=>x.id!==id); save(); render(); }); }
+    function clearAll(btn){ arm(btn,'전체 삭제','정말 전체?',()=>{ state.items=[]; save(); render(); }); }
+
+    function exportJSON(){ const blob = new Blob([JSON.stringify(state,null,2)], {type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`ledger-${new Date().toISOString().slice(0,10)}.json`; a.click(); }
+    function importJSON(file){ const r=new FileReader(); r.onload=e=>{ try{ const d=JSON.parse(e.target.result); if(!d||!Array.isArray(d.items)) throw 0; state=d; save(); render(); } catch { alert('불러오기 실패: JSON 형식 확인'); } }; r.readAsText(file); }
+
+    function render(){
+      const tbody=$('#tbody'); tbody.innerHTML='';
+      if(state.items.length===0){ tbody.innerHTML='<tr><td colspan="5" class="empty">내역이 없습니다.</td></tr>'; }
+      let inc=0,exp=0;
+      state.items.forEach(item=>{ if(item.type==='income') inc+=item.amount; else exp+=item.amount; const tr=document.createElement('tr'); tr.innerHTML=`
+        <td>${item.date}</td>
+        <td>${item.title}</td>
+        <td><span class="tag ${item.type==='income'?'inc':'exp'}">${item.type==='income'?'수입':'지출'}</span></td>
+        <td class="amount">${won(item.amount)}</td>
+        <td><button class="btn-danger" onclick="removeItem(${item.id},this)">삭제</button></td>`; tbody.appendChild(tr); });
+      $('#sumIncome').textContent=won(inc);
+      $('#sumExpense').textContent=won(exp);
+      $('#balance').textContent=won(inc-exp);
+    }
+
+    $('#addBtn').onclick=addItem;
+    $('#clearAll').onclick=function(){ clearAll(this); };
+    $('#exportBtn').onclick=exportJSON;
+    $('#importFile').addEventListener('change', (e)=>{ if(e.target.files&&e.target.files[0]) importJSON(e.target.files[0]); e.target.value=''; });
+
+    window.addEventListener('load', ()=>{
+      if(!$('#date').value) $('#date').value=today();
+      load();
+      if('serviceWorker' in navigator){ navigator.serviceWorker.register('./service-worker.js'); }
+    });
+  </script>
+</body>
+</html>
